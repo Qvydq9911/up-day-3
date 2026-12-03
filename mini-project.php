@@ -204,7 +204,7 @@ $done  = $list->countDone();
     <input type="text" name="title" placeholder="Новая задача..." required>
     <select name="priority">
         <option value="normal">Обычная</option>
-        <option value="important">Важная</option>
+        <option value="important">Важная🔥</option>
     </select>
     <button type="submit">Добавить</button>
 </form>
@@ -212,7 +212,7 @@ $done  = $list->countDone();
 <ul>
     <?php foreach ($shown as $t): ?>
         <li class="<?= $t->done ? "done" : "" ?>">
-            <?= $t->priority === "important" ? " " : "" ?><?= htmlspecialchars($t->title) ?>
+            <?= $t->priority === "important" ? "🔥" : "" ?><?= htmlspecialchars($t->title) ?>
             <a href="?toggle=<?= $t->id ?>&filter=<?= $mode ?>">✓</a>
             <a href="?delete=<?= $t->id ?>&filter=<?= $mode ?>">✖</a>
             <?php if ($t->created): ?>
