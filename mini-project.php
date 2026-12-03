@@ -1,231 +1,306 @@
 <?php
-class Task {
-    public $id;
+interface Renderable {
+    public function render();
+}
+abstract class MediaItem {
     public $title;
-    public $done = false;
-    public $priority = "normal";
-    public $created = "";
-
-    public function __construct($id, $title, $priority = "normal") {
-        $this->id       = $id;
-        $this->title    = $title;
-        $this->priority = $priority;
-        $this->created  = date("d.m.Y H:i");
+    public $year;
+    public $isBorrowed = false;
+    public function __construct($title, $year) {
+        $this->title = $title;
+        $this->year  = (int)$year;
     }
-
-    public function toggle() {
-        $this->done = !$this->done;
+    abstract public function getType();
+    public function matches($query) {
+        return $query === "" || mb_stripos($this->title, $query) !== false;
     }
-
-    public function toArray() {
-        return [
-                "id"       => $this->id,
-                "title"    => $this->title,
-                "done"     => $this->done,
-                "priority" => $this->priority,
-                "created"  => $this->created,
-        ];
+    public function getAge() {
+        return (int)date("Y") - $this->year;
     }
-
-    public static function fromArray($a) {
-        $task = new Task($a["id"], $a["title"], $a["priority"] ?? "normal");
-        $task->done    = $a["done"];
-        $task->created = $a["created"] ?? "";
-        return $task;
+    public function toggleBorrow() {
+        $this->isBorrowed = !$this->isBorrowed;
+    }
+    protected function cardClass() {
+        return $this->isBorrowed ? "card-item borrowed" : "card-item";
+    }
+    protected function badge() {
+        return $this->isBorrowed ? " <span class='badge'>на руках</span>" : "";
+    }
+    protected function actions($html) {
+        return $html !== "" ? "<div class='card-actions'>$html</div>" : "";
     }
 }
 
-class TaskList {
-    private $tasks = [];
-    private $file = "tasks.json";
+class Book extends MediaItem implements Renderable {
+    public $author;
 
-    public function add(Task $t) {
-        $this->tasks[] = $t;
+    public function __construct($title, $year, $author) {
+        parent::__construct($title, $year);
+        $this->author = $author;
+    }
+    public function getType() { return "Книга"; }
+
+    public function matches($query) {
+        return parent::matches($query)
+                || mb_stripos($this->author, $query) !== false;
+    }
+    public function render($actionHtml = "") {
+        $t = htmlspecialchars($this->title);
+        $a = htmlspecialchars($this->author);
+        return "<div class='{$this->cardClass()}'><b>📕 $t</b>{$this->badge()}<br>"
+                . "{$this->getType()} • $a • {$this->year} г.<br>"
+                . "<small>Возраст издания: {$this->getAge()} лет</small>"
+                . $this->actions($actionHtml) . "</div>";
+    }
+}
+
+class Magazine extends MediaItem implements Renderable {
+    public $number;
+    public function __construct($title, $year, $number) {
+        parent::__construct($title, $year);
+        $this->number = (int)$number;
+    }
+    public function getType() { return "Журнал"; }
+    public function render($actionHtml = "") {
+        $t = htmlspecialchars($this->title);
+        return "<div class='{$this->cardClass()}'><b>📰 $t</b>{$this->badge()}<br>"
+                . "{$this->getType()} • №{$this->number} • {$this->year} г.<br>"
+                . "<small>Возраст издания: {$this->getAge()} лет</small>"
+                . $this->actions($actionHtml) . "</div>";
+    }
+}
+
+class Dvd extends MediaItem implements Renderable {
+    public $duration;
+    public function __construct($title, $year, $duration) {
+        parent::__construct($title, $year);
+        $this->duration = (int)$duration;
     }
 
-    public function all() {
-        return $this->tasks;
-    }
+    public function getType() { return "DVD"; }
 
-    public function nextId() {
-        $max = 0;
-        foreach ($this->tasks as $t) {
-            if ($t->id > $max) $max = $t->id;
+    public function render($actionHtml = "") {
+        $t = htmlspecialchars($this->title);
+        return "<div class='{$this->cardClass()}'><b>🎬 $t</b>{$this->badge()}<br>"
+                . "{$this->getType()} • {$this->duration} мин • {$this->year} г.<br>"
+                . "<small>Возраст издания: {$this->getAge()} лет</small>"
+                . $this->actions($actionHtml) . "</div>";
+    }
+}
+
+class Library {
+    private $items = [];
+    private $file = "library.json";
+    public function add(MediaItem $item) {
+        $this->items[] = $item;
+    }
+    public function search($query) {
+        $query = trim($query);
+        $result = [];
+        foreach ($this->items as $i => $item) {
+            if ($item->matches($query)) $result[$i] = $item;
         }
-        return $max + 1;
+        return $result;
     }
-
-    public function find($id) {
-        foreach ($this->tasks as $t) {
-            if ($t->id === $id) return $t;
+    public function count() { return count($this->items); }
+    public function getByIndex($i) { return $this->items[$i] ?? null; }
+    public function stats() {
+        $s = ["books" => 0, "magazines" => 0, "dvds" => 0, "borrowed" => 0];
+        foreach ($this->items as $item) {
+            if ($item instanceof Book)         $s["books"]++;
+            elseif ($item instanceof Magazine) $s["magazines"]++;
+            elseif ($item instanceof Dvd)      $s["dvds"]++;
+            if ($item->isBorrowed)             $s["borrowed"]++;
         }
-        return null;
+        return $s;
     }
-
-    public function remove($id) {
-        $this->tasks = array_values(array_filter(
-                $this->tasks,
-                fn($t) => $t->id !== $id
-        ));
+    public function sortByYear() {
+        usort($this->items, function ($a, $b) { return $a->year <=> $b->year; });
     }
-
     public function save() {
         $data = [];
-        foreach ($this->tasks as $t) {
-            $data[] = $t->toArray();
-        }
-        file_put_contents(
-                $this->file,
-                json_encode($data, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT)
-        );
+        foreach ($this->items as $item) $data[] = $this->itemToArray($item);
+        file_put_contents($this->file,
+                json_encode($data, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
     }
-
     public function load() {
         if (!file_exists($this->file)) return;
         $data = json_decode(file_get_contents($this->file), true);
         foreach ($data ?? [] as $a) {
-            $this->tasks[] = Task::fromArray($a);
-        }
-    }
-
-    public function countDone() {
-        return count(array_filter($this->tasks, fn($t) => $t->done));
-    }
-
-    public function filter($mode) {
-        if ($mode === "active") {
-            return array_values(array_filter($this->tasks, fn($t) => !$t->done));
-        }
-        if ($mode === "done") {
-            return array_values(array_filter($this->tasks, fn($t) => $t->done));
-        }
-        return $this->tasks;
-    }
-
-    public function sorted(array $tasks) {
-        usort($tasks, function ($a, $b) {
-            if ($a->done !== $b->done) {
-                return $a->done <=> $b->done;
+            $item = null;
+            if ($a["type"] === "book") {
+                $item = new Book($a["title"], $a["year"], $a["author"]);
+            } elseif ($a["type"] === "magazine") {
+                $item = new Magazine($a["title"], $a["year"], $a["number"]);
+            } elseif ($a["type"] === "dvd") {
+                $item = new Dvd($a["title"], $a["year"], $a["duration"]);
             }
-            $ra = $a->priority === "important" ? 1 : 0;
-            $rb = $b->priority === "important" ? 1 : 0;
-            return ($rb <=> $ra) ?: ($a->id <=> $b->id);
-        });
-        return $tasks;
+            if ($item !== null) {
+                $item->isBorrowed = !empty($a["borrowed"]);
+                $this->items[] = $item;
+            }
+        }
+    }
+    private function itemToArray(MediaItem $item) {
+        $data = ["title" => $item->title, "year" => $item->year,
+                "borrowed" => $item->isBorrowed];
+        if ($item instanceof Book) {
+            $data["type"] = "book";     $data["author"]   = $item->author;
+        } elseif ($item instanceof Magazine) {
+            $data["type"] = "magazine"; $data["number"]   = $item->number;
+        } else {
+            $data["type"] = "dvd";      $data["duration"] = $item->duration;
+        }
+        return $data;
     }
 }
+$lib = new Library();
+$lib->load();
 
-$list = new TaskList();
-$list->load();
+$self = basename($_SERVER["SCRIPT_NAME"]);
 
-$mode = $_GET["filter"] ?? "all";
-if (!in_array($mode, ["all", "active", "done"], true)) $mode = "all";
-
-$back = strtok($_SERVER["REQUEST_URI"], "?") . "?filter=" . $mode;
-
-if (isset($_POST["title"]) && trim($_POST["title"]) !== "") {
-    $priority = ($_POST["priority"] ?? "normal") === "important" ? "important" : "normal";
-    $list->add(new Task($list->nextId(), trim($_POST["title"]), $priority));
-    $list->save();
-    header("Location: " . $back);
-    exit;
-}
-
-if (isset($_GET["toggle"])) {
-    $task = $list->find((int)$_GET["toggle"]);
-    if ($task) {
-        $task->toggle();
-        $list->save();
+if (isset($_POST["title"], $_POST["year"], $_POST["kind"])) {
+    $title = trim($_POST["title"]);
+    $year  = (int)$_POST["year"];
+    $kind  = $_POST["kind"];
+    if ($title !== "" && $year > 1400 && $year <= (int)date("Y")
+            && in_array($kind, ["book", "magazine", "dvd"], true)) {
+        if ($kind === "book") {
+            $lib->add(new Book($title, $year, trim($_POST["author"] ?? "")));
+        } elseif ($kind === "magazine") {
+            $lib->add(new Magazine($title, $year, (int)($_POST["number"] ?? 0)));
+        } else {                                        // ★1: обработка DVD
+            $lib->add(new Dvd($title, $year, (int)($_POST["duration"] ?? 0)));
+        }
+        $lib->save();
+        header("Location: " . $self);   // PRG: защита от повторной отправки формы
+        exit;
     }
-    header("Location: " . $back);
+}
+$sort = $_GET["sort"] ?? "";
+if ($sort === "year") $lib->sortByYear();
+
+if (isset($_GET["borrow"])) {
+    $item = $lib->getByIndex((int)$_GET["borrow"]);
+    if ($item !== null) {
+        $item->toggleBorrow();
+        $lib->save();
+    }
+    $back = [];
+    if (($_GET["q"] ?? "") !== "") $back["q"] = $_GET["q"];
+    if ($sort === "year")          $back["sort"] = "year";
+    header("Location: " . $self . ($back ? "?" . http_build_query($back) : ""));
     exit;
 }
-
-if (isset($_GET["delete"])) {
-    $list->remove((int)$_GET["delete"]);
-    $list->save();
-    header("Location: " . $back);
-    exit;
-}
-
-$shown = $list->sorted($list->filter($mode));
-$total = count($list->all());
-$done  = $list->countDone();
+$query = (string)($_GET["q"] ?? "");
+$found = $lib->search($query);
+$stats = $lib->stats();                  // ★3
 ?>
 <!DOCTYPE html>
 <html lang="ru">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Мой список задач</title>
+    <title>Библиотека</title>
     <style>
         body {
             font-family: sans-serif;
-            max-width: 600px;
+            max-width: 700px;
             margin: 30px auto;
         }
-        .done {
-            text-decoration: line-through;
-            color: gray;
+        .card-item {
+            border: 1px solid #ccc;
+            border-radius: 8px;
+            padding: 10px 14px;
+            margin: 8px 0;
         }
-        li {
-            margin: 6px 0;
+        .card-item.borrowed {
+            background: #ececec;
+            color: #888;
+            border-color: #ddd;
         }
-        a {
-            color: #047857;
-            text-decoration: none;
-            margin-left: 8px;
+        .badge {
+            background: #999;
+            color: #fff;
+            font-size: 11px;
+            padding: 2px 7px;
+            border-radius: 6px;
+            vertical-align: middle;
+        }
+        .card-actions {
+            margin-top: 6px;
+        }
+        form {
+            margin: 14px 0;
+            padding: 12px;
+            background: #eef2fb;
+            border-radius: 8px;
         }
         .stats {
-            color: #555;
+            color: #444;
         }
-        .filters a.current {
-            font-weight: bold;
-            text-decoration: underline;
-        }
-        .date {
-            color: gray;
-            font-size: 12px;
+        .empty {
+            color: #777;
         }
     </style>
 </head>
 <body>
-<h1>Мой список задач</h1>
-
-<p class="stats">Всего задач: <?= $total ?>, выполнено: <?= $done ?>, осталось: <?= $total - $done ?></p>
-
-<p class="filters">
-    <a href="?filter=all"    class="<?= $mode === "all" ? "current" : "" ?>">Все</a>
-    <a href="?filter=active" class="<?= $mode === "active" ? "current" : "" ?>">Активные</a>
-    <a href="?filter=done"   class="<?= $mode === "done" ? "current" : "" ?>">Выполненные</a>
+<h1>Электронная библиотека</h1>
+<p class="stats">📕 Книг: <b><?= $stats["books"] ?></b> •
+    📰 Журналов: <b><?= $stats["magazines"] ?></b> •
+    🎬 DVD: <b><?= $stats["dvds"] ?></b> •
+    На руках: <b><?= $stats["borrowed"] ?></b>
 </p>
 
-<form method="post">
-    <input type="text" name="title" placeholder="Новая задача..." required>
-    <select name="priority">
-        <option value="normal">Обычная</option>
-        <option value="important">Важная🔥</option>
-    </select>
-    <button type="submit">Добавить</button>
+<p>
+    <?php if ($sort === "year"): ?>
+        <a href="<?= htmlspecialchars($self) ?><?= $query !== "" ? "?" . http_build_query(["q" => $query]) : "" ?>">⇅ Обычный порядок</a>
+    <?php else: ?>
+        <a href="<?= htmlspecialchars($self) ?>?<?= http_build_query($query !== "" ? ["sort" => "year", "q" => $query] : ["sort" => "year"]) ?>">⇅ Сортировать по году</a>
+    <?php endif; ?>
+</p>
+
+<form method="get">
+    <input type="text" name="q" placeholder="Поиск по названию или автору..."
+           value="<?= htmlspecialchars($query) ?>">
+    <?php if ($sort === "year"): ?><input type="hidden" name="sort" value="year"><?php endif; ?>
+    <button>Найти</button>
 </form>
 
-<ul>
-    <?php foreach ($shown as $t): ?>
-        <li class="<?= $t->done ? "done" : "" ?>">
-            <?= $t->priority === "important" ? "🔥" : "" ?><?= htmlspecialchars($t->title) ?>
-            <a href="?toggle=<?= $t->id ?>&filter=<?= $mode ?>">✓</a>
-            <a href="?delete=<?= $t->id ?>&filter=<?= $mode ?>">✖</a>
-            <?php if ($t->created): ?>
-                <div class="date">Создана: <?= htmlspecialchars($t->created) ?></div>
-            <?php endif; ?>
-        </li>
-    <?php endforeach; ?>
-</ul>
+<form method="post">
+    <b>Добавить издание:</b><br>
+    <select name="kind">
+        <option value="book">Книга</option>
+        <option value="magazine">Журнал</option>
+        <option value="dvd">DVD</option>
+    </select>
+    <input type="text" name="title" placeholder="Название" required>
+    <input type="number" name="year" placeholder="Год" min="1401" max="<?= date("Y") ?>" required>
+    <input type="text" name="author" placeholder="Автор (для книги)">
+    <input type="number" name="number" placeholder="Номер (для журнала)" min="1">
+    <input type="number" name="duration" placeholder="Длительность, мин (для DVD)" min="1">
+    <button>Добавить</button>
+</form>
 
-<?php if ($total === 0): ?>
-    <p>Пока задач нет. Добавьте первую!</p>
-<?php elseif (count($shown) === 0): ?>
-    <p>В этом фильтре задач нет.</p>
+<p>Найдено изданий: <b><?= count($found) ?></b>
+    (всего в библиотеке: <?= $lib->count() ?>)
+</p>
+
+<?php foreach ($found as $i => $item): ?>
+    <?php
+
+    $params = ["borrow" => $i];
+    if ($query !== "")    $params["q"] = $query;
+    if ($sort === "year") $params["sort"] = "year";
+    $url   = htmlspecialchars($self . "?" . http_build_query($params), ENT_QUOTES);
+    $label = $item->isBorrowed ? "↩ Вернуть" : "📤 Выдать";
+    $link  = "<a class='borrow-link' href='$url'>$label</a>";
+    ?>
+    <?= $item->render($link) ?>
+<?php endforeach; ?>
+
+<?php if (!$found): ?>
+    <p class="empty">Ничего не найдено<?= $query !== "" ? " по запросу «" . htmlspecialchars($query) . "»" : "" ?>.</p>
 <?php endif; ?>
 </body>
 </html>
